@@ -103,9 +103,17 @@ grep -E "==========|TOPLAM" logs/diar_all_<jobid>.out
 
 ## Notes
 
-- The HF copy has 54 clips, while its card mentions the official `test.list`
-  (showlab/AVA-AVD) with 53. Check against the official list before comparing
-  with published numbers.
+- **Data verification.** The HF copy is not an official release, so it was
+  checked against the official repo (`showlab/AVA-AVD`, copy of `zcxu-eric/AVA-AVD`):
+  - Clip list: the 54 clips match the official `dataset/split/test.list` exactly.
+  - Clip extraction: the official `dataset/scripts/preprocessing.py` cuts each clip
+    from the movie audio between the first label start and the last label end of
+    its RTTM, and stores that start as the clip offset. In clip time, labels must
+    therefore start at 0 s and end at the clip duration. This holds for all 54 HF
+    clips (16 kHz mono WAV, max deviation 0.1 s).
+  - Sanity check: 3.1 DER (49.08%) matches the model card value (~50.0%).
+  - Not verified: label content itself, since the official RTTMs are not in
+    either GitHub repo.
 - No UEM is used; pyannote.metrics approximates it by the union of reference
   and hypothesis extents.
 - pyannote disables TF32 by default for reproducibility.
