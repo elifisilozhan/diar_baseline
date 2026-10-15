@@ -112,8 +112,13 @@ grep -E "==========|TOPLAM" logs/diar_all_<jobid>.out
     therefore start at 0 s and end at the clip duration. This holds for all 54 HF
     clips (16 kHz mono WAV, max deviation 0.1 s).
   - Sanity check: 3.1 DER (49.08%) matches the model card value (~50.0%).
-  - Not verified: label content itself, since the official RTTMs are not in
-    either GitHub repo.
+  - Label content: the official RTTMs are not in either GitHub repo (nor in their
+    git history), so labels were cross-checked against an independent copy,
+    `argmaxinc/ava-avd` (test split, part of Argmax's SDBench). Using our RTTMs as
+    reference and Argmax labels as hypothesis (`compare_argmax.py`): 54/54 clips
+    matched, 52 identical (0.00% DER), total DER 0.01%. Differences:
+    `kMy-6RtoOVU_c_01` has one extra segment in our copy (0.69% DER), and the
+    Argmax audio of `IKdBLciu_-A_c_01` is 3.5 s shorter (labels identical).
 - No UEM is used; pyannote.metrics approximates it by the union of reference
   and hypothesis extents.
 - pyannote disables TF32 by default for reproducibility.
