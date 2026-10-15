@@ -16,13 +16,26 @@ Total reference speech: 8556 s.
 
 \* Excluding the first clip (warm-up).
 
+Comparison with the pyannote model cards (benchmark updated 2025-09):
+
+| | Model card | This run |
+|---|---|---|
+| 3.1 DER | 49.7 | 49.08 |
+| 3.1 FA / Miss / Conf (older 3.1 card, total 50.0) | 10.8 / 15.7 / 23.4 | 10.77 / 16.05 / 22.26 |
+| community-1 DER | 44.6 | 45.05 |
+
+Evaluation details: one `DiarizationErrorRate(collar=0.0, skip_overlap=False)`
+object accumulated over all clips (total DER = summed error / summed speech, not
+a mean of per-clip DERs); no `num_speakers` / `min_speakers` / `max_speakers`
+given to the pipelines.
+
 Hardware: 1x NVIDIA A100 80GB PCIe (UHeM Altay, `a100q`).
 Software: pyannote.audio 4.0.7, pyannote.metrics 4.1, torch 2.14.1+cu126.
 
 **Observations**
 
-- 3.1 reaches 49.08% vs. ~50.0% reported on its model card, so the setup
-  reproduces the official evaluation.
+- 3.1 reaches 49.08% vs. 49.7% on the model card, community-1 45.05% vs. 44.6%:
+  both within 1 point, so the setup reproduces the official evaluation.
 - False alarm and missed detection are identical for both pipelines: they share
   the same segmentation model, so speech detection is the same.
 - The whole gain of community-1 comes from **speaker confusion** (-4.0 pts),
@@ -111,7 +124,8 @@ grep -E "==========|TOPLAM" logs/diar_all_<jobid>.out
     its RTTM, and stores that start as the clip offset. In clip time, labels must
     therefore start at 0 s and end at the clip duration. This holds for all 54 HF
     clips (16 kHz mono WAV, max deviation 0.1 s).
-  - Sanity check: 3.1 DER (49.08%) matches the model card value (~50.0%).
+  - Sanity check: 3.1 DER (49.08%) and community-1 DER (45.05%) match the model
+    card values (49.7% / 44.6%) within 1 point.
   - Label content: the official RTTMs are not in either GitHub repo (nor in their
     git history), so labels were cross-checked against an independent copy,
     `argmaxinc/ava-avd` (test split, part of Argmax's SDBench). Using our RTTMs as
@@ -120,7 +134,8 @@ grep -E "==========|TOPLAM" logs/diar_all_<jobid>.out
     `kMy-6RtoOVU_c_01` has one extra segment in our copy (0.69% DER), and the
     Argmax audio of `IKdBLciu_-A_c_01` is 3.5 s shorter (labels identical).
 - No UEM is used; pyannote.metrics approximates it by the union of reference
-  and hypothesis extents.
+  and hypothesis extents. Since each clip is cut from its first to its last
+  label, this is effectively the whole clip, i.e. the natural evaluation region.
 - pyannote disables TF32 by default for reproducibility.
 
 ## Reference
