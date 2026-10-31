@@ -43,18 +43,177 @@ Software: pyannote.audio 4.0.7, pyannote.metrics 4.1, torch 2.14.1+cu126.
 - Remaining error is dominated by missed speech (16%) and confusion (18%);
   these are the main targets for adding visual cues.
 
+## Where does the error come from? (oracle experiments)
+
+Three oracle runs isolate the stages of the pyannote pipeline
+(segmentation -> embedding -> clustering). Collar 0, overlap included.
+
+| community-1 | DER | FA | Miss | Confusion |
+|---|---|---|---|---|
+| System (no oracle) | 45.05 | 10.77 | 16.05 | 18.23 |
+| Oracle clustering | 34.68 | 10.77 | 16.05 | 7.86 |
+| Oracle VAD (approx.) | 28.13 | 0.94 | 3.93 | 23.26 |
+| Oracle VAD, collar 0.25 | 25.46 | 0.72 | 3.06 | 21.68 |
+
+| 3.1 | DER | FA | Miss | Confusion |
+|---|---|---|---|---|
+| System (no oracle) | 49.08 | 10.77 | 16.05 | 22.26 |
+| Oracle clustering | 34.68 | 10.77 | 16.05 | 7.86 |
+| Oracle VAD (approx.) | 32.91 | 0.94 | 3.93 | 28.04 |
+| Oracle VAD, collar 0.25 | 30.41 | 0.72 | 3.06 | 26.64 |
+
+- **Oracle clustering** (`--oracle_clustering`): pyannote's own
+  `OracleClustering` assigns each local (10 s chunk) speaker to the reference
+  speaker it overlaps most; embeddings are not used. FA/miss are unchanged, so
+  only clustering is replaced. Both pipelines give identical results, as
+  expected (same segmentation model). **Embedding + clustering accounts for
+  ~10.4 DER points** (confusion 18.23 -> 7.86); the remaining 7.86 is confusion
+  inside the segmentation chunks.
+- **Oracle VAD** (`oracle_vad.py`, post-processing of the system RTTMs):
+  hypothesis speech outside reference speech is removed, and reference speech
+  that pyannote missed is assigned to the closest hypothesis speaker (cosine
+  similarity of the pipeline's own speaker embedding; temporally nearest
+  speaker for gaps < 0.5 s, which are 3665 of 4221 gaps). Remaining FA/miss
+  comes from overlapping speech. Confusion rises by ~5 points because filled
+  gaps are partly mis-assigned, so **speech detection accounts for roughly
+  17-22 DER points**. This is an approximation, not a native oracle-VAD
+  pipeline.
+- **Forcing `num_speakers` is not a valid oracle for community-1.** With the
+  true speaker count, community-1 goes from 45.05 to 49.23 (3.1: 49.08 ->
+  49.27). In `VBxClustering`, whenever the requested count differs from the
+  count VBx found, the VBx result is discarded and replaced by KMeans on the
+  raw (non-PLDA) embeddings with constrained assignment disabled
+  (`pyannote/audio/pipelines/clustering.py`). VBx found the right count in only
+  8 of 54 clips, so this run mostly measures KMeans, not counting.
+- **Comparison with AVR-Net.** The AVA-AVD paper reports 20.57% DER for AVR-Net
+  under "Oracle VAD, GT AVC, 0.25 s" (Papers with Code). Audio-only
+  community-1 with approximate oracle VAD and a 0.25 s collar reaches 25.46%.
+  The protocols are not identical (AVR-Net also uses ground-truth visual
+  information), so this is only a rough reference.
+
+Approximate error budget for community-1:
+
+| Source | DER points | Can visual cues help? |
+|---|---|---|
+| Speech detection (FA + miss) | 17-22 | Partly: lip motion for on-screen speakers; not for off-screen speech or songs |
+| Clustering across the clip | ~10 | Yes: faces are strong identity cues |
+| Confusion inside segmentation chunks | ~8 | Probably little |
+
+## Per-clip error analysis
+
+`analyze_errors.py` (output in `analysis/community-1/per_clip.csv`):
+
+- Per-clip DER ranges from 12.9% to 88.3%; per-film DER from 23.8% to 64.5%.
+  The 10 worst clips hold only 30% of the total error, so the problem is broad.
+- Dominant error type: confusion in 29 clips, miss in 21, FA in 4.
+- pyannote **under-counts speakers** in 41 of 54 clips (mean -2.6; worst clip
+  `IKdBLciu_-A_c_02`: 13 reference speakers, 2 found). Confusion grows with the
+  counting error (DER 32.7 when the count is right, 55.1 when 4+ speakers are
+  missing).
+- Missed speech correlates with overlapping speech across clips (r = 0.68).
+- Listening check, `4ZpjKfu6Cl8_c_01` (film time 19:01-19:48, speaker `spk06`):
+  the reference marks the vocals of a background song as a speaker; on screen,
+  people move their lips but are not heard. pyannote does not treat singing as
+  speech. About half of the missed speech in this clip comes from these
+  vocals, i.e. from a labelling convention. Such scenes could also mislead a
+  visual active-speaker model.
+
+## Inside the 3.1 clustering: where are speakers lost?
+
+pyannote 3.1 uses `AgglomerativeClustering`
+(`pyannote/audio/pipelines/clustering.py`) with `method=centroid`,
+`threshold=0.7046` (Euclidean distance between unit-normalized embeddings,
+i.e. two groups merge when their centroid cosine similarity is above ~0.75),
+`min_cluster_size=12` and unconstrained final assignment. Decision steps:
+
+1. `filter_embeddings`: only chunk-local speakers with at least 20% (2 s) of
+   single-speaker frames in a 10 s chunk take part in building clusters.
+2. `linkage` + `fcluster`: centroid-linkage dendrogram cut at `threshold`.
+3. Small-cluster rule: clusters with fewer than `min_cluster_size` embeddings
+   are not kept as speakers; each is merged into the closest large cluster.
+4. `assign_embeddings`: all embeddings (also the filtered ones) go to the
+   closest centroid.
+
+`trace_clustering.py` runs the unchanged pipeline (DER 49.08%, identical to
+the normal run) and records, for each of the 430 reference speakers, the
+last stage it survives. Chunk-local speakers are mapped to reference speakers
+with the same permutation as pyannote's `OracleClustering`; "own cluster"
+means the speaker is the majority label of a cluster.
+
+| Stage | Speakers kept | Lost | Median speech of kept speakers |
+|---|---|---|---|
+| Found by segmentation in some chunk | 403 | 27 | 12.6 s |
+| Passes the 2 s filter (step 1) | 385 | 18 | 13.4 s |
+| Own cluster after threshold cut (step 2) | 357 | 28 | 15.0 s |
+| **Own cluster survives `min_cluster_size` (step 3)** | **205** | **152** | 26.2 s |
+| Own speaker in final output (step 4) | 208 | (-3) | 25.6 s |
+
+- The small-cluster rule is by far the main loss: 152 of the 357 speakers that
+  had their own cluster are merged into another speaker.
+- 222 reference speakers end without their own output speaker; median speech
+  4.8 s, 1799 s in total (21% of all reference speech), all of which becomes
+  confusion.
+- This is a concrete target for visual information: keep a small cluster as a
+  separate speaker when it matches a distinct face track.
+- Caveat: the majority-based "own cluster" criterion is coarse (the -3 in the
+  last row is an artefact of it).
+
+## Data leakage check
+
+`leak/leak_check.py`, with the official AVA-AVD splits and AVA ActiveSpeaker v1.0
+annotation lists:
+
+- AVA-AVD train (81 films), val (18) and test (18) share no film.
+- None of the 18 test films is in AVA ActiveSpeaker **train**; all 18 are in
+  ActiveSpeaker **val**.
+- Consequences for the visual part: active speaker detection models trained on
+  ActiveSpeaker train only are safe; models trained or selected on
+  ActiveSpeaker val have seen the test films. ActiveSpeaker val labels and face
+  tracks must not be used as system input, only for clearly marked oracle
+  analyses.
+
+## Clip offsets in the original videos
+
+`align_offsets.py` finds where each clip starts in the AVA movie by
+cross-correlating the clip audio (HF copy) with the movie audio (ffmpeg, mono,
+16 kHz). Each clip is aligned with its first and its last 30 s to detect drift.
+For `4ZpjKfu6Cl8` (3 clips): offsets 900.003 / 1200.003 / 1500.097 s,
+normalized correlation 1.0000 at both ends, drift 0.00 ms, i.e. the HF clips
+are sample-exact cuts of the AVA video audio. `missed.py` lists missed
+reference segments in film time for watching the scenes. The other 17 films
+are not processed yet.
+
 ## Repository layout
 
 ```
-diarize.py        # runs a pyannote pipeline on all WAVs, writes RTTM + timing.tsv
-eval_der.py       # computes per-clip and total DER with pyannote.metrics
-run_one.sh        # SLURM job: 1 clip, community-1 (smoke test)
-run_all.sh        # SLURM job: 54 clips, community-1 and 3.1
-requirements.txt  # exact package versions
-out/              # RTTM outputs, timing.tsv and der.txt per pipeline
+diarize.py          # runs a pyannote pipeline on all WAVs, writes RTTM + timing.tsv
+                    #   --oracle_ref_dir: pass the true num_speakers
+                    #   --oracle_clustering: use pyannote's OracleClustering
+eval_der.py         # computes per-clip and total DER with pyannote.metrics
+analyze_errors.py   # per-clip error table + timeline plots of the worst clips
+oracle_vad.py       # approximate oracle-VAD post-processing of system RTTMs
+compare_argmax.py   # label cross-check against argmaxinc/ava-avd
+leak/leak_check.py  # film overlap between AVA-AVD splits and AVA ActiveSpeaker
+align_offsets.py    # clip offsets in the original AVA videos
+missed.py           # missed segments of one clip, in film time
+trace_clustering.py # stage-by-stage trace of 3.1 AgglomerativeClustering
+run_one.sh          # SLURM: 1 clip, community-1 (smoke test)
+run_all.sh          # SLURM: 54 clips, community-1 and 3.1
+run_oracle.sh       # SLURM: oracle num_speakers
+run_oracle_clust.sh # SLURM: oracle clustering
+run_oracle_vad.sh   # SLURM: oracle VAD
+run_trace.sh        # SLURM: clustering trace (3.1)
+requirements.txt    # exact package versions
+out/                # RTTM outputs, timing.tsv and der.txt per run
+analysis/           # per-clip CSVs, plots, clustering trace
+offsets.tsv         # clip offsets found so far
 ```
 
-`data/` and `logs/` are not tracked.
+`data/`, `logs/`, `videos/` and the downloaded archives in `leak/` are not
+tracked. `leak/leak_check.py` expects the AVA-AVD split lists
+(`https://raw.githubusercontent.com/showlab/AVA-AVD/main/dataset/split/{train,val,test}.list`)
+and `ava_activespeaker_{train,val}_v1.0.tar.bz2`
+(`https://s3.amazonaws.com/ava-dataset/annotations/`) in the same folder.
 
 ## Setup (UHeM Altay)
 
@@ -95,6 +254,11 @@ mkdir -p logs out
 sbatch run_one.sh   # smoke test
 sbatch run_all.sh   # full evaluation (~10 min on one A100)
 grep -E "==========|TOPLAM" logs/diar_all_<jobid>.out
+
+# error analysis and oracle experiments
+python analyze_errors.py --hyp_dir out/speaker-diarization-community-1_all --out_dir analysis/community-1
+sbatch run_oracle_clust.sh   # oracle clustering (~10 min)
+sbatch run_oracle_vad.sh     # oracle VAD on existing RTTMs (~2 min)
 ```
 
 ## Pitfalls encountered

@@ -3,3 +3,6 @@ logs/
 __pycache__/
 *.pyc
 .DS_Store
+videos/
+leak/*.tar.bz2
+leak/*.list
