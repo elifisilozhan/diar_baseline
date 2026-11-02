@@ -158,6 +158,36 @@ means the speaker is the majority label of a cluster.
 - Caveat: the majority-based "own cluster" criterion is coarse (the -3 in the
   last row is an artefact of it).
 
+Example, `4ZpjKfu6Cl8_c_01` (worst clip for 3.1, DER 90.24%): 15 reference
+speakers, only 2 keep their own output speaker. One is lost at the 2 s filter
+(1 s of speech), one at the threshold cut, and the other 11 at the
+small-cluster rule. Two different failure modes show up:
+
+- Speakers who talk very little (0.5-2.5 s, e.g. `spk03`, `spk11`, `spk14`):
+  too few embeddings to form a large cluster.
+- Speakers with enough speech but an inconsistent voice (`spk04`: 12 s and 31
+  embeddings, `spk05`: 10 s and 25): their embeddings are spread over several
+  small clusters, each of which is swallowed by another speaker.
+- `spk06` (29 s) is the background song vocal (see below): segmentation detects
+  it in only 4 chunks, so it never forms a large cluster.
+
+## When visual cues help, and when they mislead
+
+In `4ZpjKfu6Cl8_c_01` at film time 19:01-19:48 the only audible "speaker" is
+the vocal of a background song, while on screen people talk silently (lip
+motion without matching sound). The reference labels the vocal as speaker
+`spk06`; pyannote's segmentation mostly does not treat it as speech (an
+interpretation of the missed-speech list and of listening to the scene, not a
+verified property of the model).
+
+Here visual information would not help and could hurt: a system trusting lip
+motion would attribute the song to an on-screen person. Films contain many
+such audio-visual mismatches (background songs, voice-over narration,
+off-screen speakers, the camera showing the listener). A visual cue should
+therefore only be used when audio and video agree; active speaker detection
+models that score lip-audio synchrony (TalkNet, LR-ASD) are expected to give
+low scores in such scenes, which is worth testing on this clip.
+
 ## Data leakage check
 
 `leak/leak_check.py`, with the official AVA-AVD splits and AVA ActiveSpeaker v1.0
