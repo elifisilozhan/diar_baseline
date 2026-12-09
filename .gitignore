@@ -6,3 +6,12 @@ __pycache__/
 videos/
 leak/*.tar.bz2
 leak/*.list
+cache/
+cache/
+*.npz
+*.pckl
+*.mp4
+*.mkv
+*.webm
+*.wav
+*.bak

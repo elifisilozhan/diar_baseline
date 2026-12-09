@@ -81,11 +81,19 @@ p = argparse.ArgumentParser()
 p.add_argument("--out_dir", default="analysis/trace_3.1")
 p.add_argument("--audio_dir", default="data/ava-avd-test/audio/test")
 p.add_argument("--ref_dir", default="data/ava-avd-test/rttm/test")
+p.add_argument("--method", default=None)
+p.add_argument("--threshold", type=float, default=None)
+p.add_argument("--min_cluster_size", type=int, default=None)
 args = p.parse_args()
 
 pipe = Pipeline.from_pretrained("pyannote/speaker-diarization-3.1")
 pipe.to(torch.device("cuda" if torch.cuda.is_available() else "cpu"))
 assert type(pipe.clustering) is AgglomerativeClustering
+params = pipe.parameters(instantiated=True)
+for k in ("method", "threshold", "min_cluster_size"):
+    if getattr(args, k) is not None:
+        params["clustering"][k] = getattr(args, k)
+pipe.instantiate(params)
 pipe.clustering.__class__ = TracingAgglomerative
 print("params:", pipe.parameters(instantiated=True), flush=True)
 
