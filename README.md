@@ -210,8 +210,87 @@ cross-correlating the clip audio (HF copy) with the movie audio (ffmpeg, mono,
 For `4ZpjKfu6Cl8` (3 clips): offsets 900.003 / 1200.003 / 1500.097 s,
 normalized correlation 1.0000 at both ends, drift 0.00 ms, i.e. the HF clips
 are sample-exact cuts of the AVA video audio. `missed.py` lists missed
-reference segments in film time for watching the scenes. The other 17 films
-are not processed yet.
+reference segments in film time for watching the scenes.
+
+All 18 test films (54 clips) are aligned in `offsets.tsv` and the validation
+films in `offsets_val.tsv` (`prep_offsets.sh`, `prep_offsets_val.sh`;
+`fix_val_offsets.sh` retries films missing from the AVA file list). The 54 test
+clips are cut from the movies with `dl_films.sh` (download, login node) and
+`run_cut.sh` (ffmpeg, SLURM CPU job) for the visual experiments.
+
+## Clustering experiments (3.1, cached features)
+
+`cache_features.py` runs 3.1 once per split and stores the inputs of the
+clustering step (segmentation, speaker count, chunk embeddings) through the
+pipeline hook. `recluster.py` and `sweep.py` then replay only clustering +
+reconstruction on CPU; `recluster.py` reproduces the full-pipeline DER exactly.
+All hyper-parameters are selected on the **validation** split
+(`analysis/sweep_3.1/*.csv`); test is only used for the final numbers.
+
+Validation (best configuration per variant):
+
+| Clustering | threshold / min_cluster_size | DER | Conf. | Speakers hyp / ref |
+|---|---|---|---|---|
+| centroid, 3.1 threshold | 0.7046 / 10 | 53.54 | 22.64 | 6.15 / 7.30 |
+| centroid, tuned | 0.75 / 10 | 51.60 | 20.70 | 5.26 / 7.30 |
+| centroid + constrained assignment | 0.75 / 10 | 51.83 | 20.93 | 5.24 / 7.30 |
+| **average linkage** | **0.60 / 10** | **49.52** | **18.62** | 5.07 / 7.30 |
+
+Test (collar 0), with a paired bootstrap over clips (`bootstrap_der.py`,
+2000 resamples, 95% interval of the DER difference):
+
+| Comparison | DER | Difference | 95% interval |
+|---|---|---|---|
+| 3.1 default -> community-1 (VBx) | 49.08 -> 45.05 | -4.04 | [-6.14, -1.98] |
+| 3.1 default -> average linkage | 49.08 -> 46.69 | -2.40 | [-4.87, -0.03] |
+| 3.1 default -> tuned centroid (threshold effect) | 49.08 -> 48.41 | -0.67 | [-2.75, +1.38] |
+| tuned centroid -> average (linkage effect) | 48.41 -> 46.69 | -1.73 | [-3.89, +0.61] |
+
+- FA and miss are identical in all runs; only confusion changes.
+- Most of the average-linkage gain comes from the linkage, not the threshold.
+  Average linkage predicts *fewer* speakers than tuned centroid (5.89 vs 6.19
+  per clip) but gives 59 more reference speakers their own output speaker
+  (`analysis/trace_avg`, 267 vs 208): purer clusters, fewer minor speakers
+  swallowed by a dominant one.
+- The validation gain (-4.0) shrinks on test (-2.4).
+- Constrained assignment does not help centroid clustering.
+
+## Visual: LR-ASD on the test set
+
+LR-ASD (`pretrain_AVA` weights, `Columbia_test.py`) was run on all 54 test
+clips (`lrasd/run_asd_all.sh`, SLURM array; only `tracks.pckl` / `scores.pckl`
+are kept per clip). `lrasd/asd_baseline.py` compares the speaking face tracks
+(score > 0) with the reference and builds simple audio-visual baselines on top
+of the pyannote output.
+
+Coverage (135.8 min of reference speech):
+
+- 43.5% of reference speech has a visible speaking face.
+- 94 of 430 reference speakers are never seen speaking, but they hold only
+  8.4% of the speech: 91.6% of speech belongs to speakers seen speaking at
+  least once.
+- 5.4% of the "speaking" face time has no reference speech.
+- Track purity: 90.8% (1745 speaking tracks).
+
+DER (collar 0, %):
+
+| System | 3.1 | Conf. | community-1 | Conf. |
+|---|---|---|---|---|
+| audio only | 49.08 | 22.26 | 45.05 | 18.23 |
+| + majority vote inside each speaking track | 49.42 | 22.61 | 45.32 | 18.51 |
+| + vote and fill pyannote silences | 49.72 | 22.77 | 45.59 | 18.64 |
+| upper bound (reference inside speaking-face frames) | 36.31 | 13.37 | 34.27 | 11.34 |
+
+With collar 0.25 (3.1): 39.06 / 39.40 / 39.55 / 27.82.
+
+- The upper bound shows a large potential (-12.8 points for 3.1, confusion
+  almost halved), but frame-level relabelling inside a track does not capture
+  it: when pyannote merges two speakers, the track's majority label is itself
+  the wrong speaker, and ~9% of tracks are impure (e.g. the listener's face).
+  Visual information has to enter at the **cluster** level.
+- `lrasd/face_embed.py` + `lrasd/visual_diar.py` (FaceNet track embeddings,
+  AHC over speaking tracks) give a visual-only baseline, comparable to V-AHC in
+  Pan et al.
 
 ## Repository layout
 
@@ -233,11 +312,34 @@ run_oracle.sh       # SLURM: oracle num_speakers
 run_oracle_clust.sh # SLURM: oracle clustering
 run_oracle_vad.sh   # SLURM: oracle VAD
 run_trace.sh        # SLURM: clustering trace (3.1)
+count_limits.py     # how often the reference exceeds pyannote's speaker limits
+cache_features.py   # caches segmentation, speaker count and embeddings (3.1)
+recluster.py        # replays clustering from the cache with other parameters
+sweep.py            # clustering grid search on validation
+bootstrap_der.py    # paired bootstrap of the DER difference of two systems
+prepare_val.py      # validation WAV + RTTM from the argmaxinc/ava-avd parquet
+prep_offsets*.sh    # download films, run align_offsets.py, delete films
+fix_val_offsets.sh  # retries validation films missing from the AVA list
+dl_films.sh         # downloads test films whose clips are missing
+run_cut.sh          # SLURM: cuts the 54 test clips with ffmpeg
+run_cache.sh, run_sweep.sh, run_avg.sh, run_final.sh, run_recluster.sh,
+run_avg_test.sh, run_trace_avg.sh   # SLURM wrappers of the experiments above
+lrasd/              # copies of the scripts kept next to the LR-ASD repo
+  run_asd_all.sh    #   SLURM array: LR-ASD on all clips, keeps only .pckl results
+  asd_vs_ref.py, asd_summary.py   # pilot analyses (one clip)
+  asd_baseline.py   #   coverage, majority-vote baselines, upper bound
+  face_embed.py     #   FaceNet embedding per face track
+  visual_diar.py    #   visual-only diarization (AHC over speaking tracks)
 requirements.txt    # exact package versions
 out/                # RTTM outputs, timing.tsv and der.txt per run
-analysis/           # per-clip CSVs, plots, clustering trace
-offsets.tsv         # clip offsets found so far
+analysis/           # per-clip CSVs, plots, clustering trace and sweeps
+offsets.tsv         # clip offsets of the 54 test clips
+offsets_val.tsv     # clip offsets of the validation clips
+KOD_REHBERI.md      # code reading guide (Turkish)
 ```
+
+The scripts in `lrasd/` are copies; the originals run from `~/LR-ASD` (a clone
+of `Junhua-Liao/LR-ASD`) and read/write `~/LR-ASD/clips` and `~/LR-ASD/results`.
 
 `data/`, `logs/`, `videos/` and the downloaded archives in `leak/` are not
 tracked. `leak/leak_check.py` expects the AVA-AVD split lists
