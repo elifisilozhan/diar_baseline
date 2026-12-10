@@ -306,9 +306,11 @@ This is the same kind of system as V-AHC (TalkNet + FaceNet) in Pan et al.
 | 0.60 | 68.33 | 3.99 | 58.50 | 5.83 | 5.85 | 63.14 |
 | 0.70 | 69.89 | 3.93 | 58.51 | 7.45 | 4.85 | 64.83 |
 
-Reference: 7.96 speakers per clip. The threshold was **not** selected on
-validation (no LR-ASD output for validation yet), so all thresholds are
-reported; the result is flat between 0.4 and 0.6.
+Reference: 7.96 speakers per clip. The result is flat between 0.4 and 0.6.
+
+**Threshold selected on validation:** 0.55 (validation DER 70.30; see below).
+Test with 0.55: **68.25** (FA 4.01, miss 58.50, conf. 5.74, 6.59 speakers per
+clip), **63.08** with collar 0.25.
 
 - Better than Pan et al.'s visual-only V-AHC (66.3 with collar 0.25).
 - Miss is very high (58.5%): only 43.5% of the speech has a visible speaking
@@ -325,9 +327,31 @@ reported; the result is flat between 0.4 and 0.6.
 |---|---|---|---|---|---|
 | pyannote 3.1 | audio | 49.08 | 10.77 | 16.05 | 22.26 |
 | community-1 | audio | 45.05 | 10.77 | 16.05 | 18.23 |
-| FaceNet + AHC (threshold 0.50) | visual | 67.70 | 4.02 | 58.48 | 5.20 |
+| FaceNet + AHC (threshold 0.55, chosen on val.) | visual | 68.25 | 4.01 | 58.50 | 5.74 |
 | 3.1 + LR-ASD majority vote | audio-visual | 49.42 | 10.77 | 16.04 | 22.61 |
 | *upper bound (reference in speaking-face frames)* | *analysis* | *36.31* | *8.80* | *14.14* | *13.37* |
+
+### Validation split (same pipeline, `run_vis_val.sh`)
+
+LR-ASD was also run on the 54 validation clips (`prep_val_all.sh` prepares
+the clips, `lrasd/run_asd_val.sh` runs LR-ASD), so that visual
+hyper-parameters can be chosen without looking at test.
+
+| | Validation | Test |
+|---|---|---|
+| Speech with a visible speaking face | 40.5% | 43.5% |
+| Speakers never seen speaking | 95 / 394 (7.2% of speech) | 94 / 430 (8.4%) |
+| Speaking-face time without reference speech | 5.3% | 5.4% |
+| Track purity | 91.0% | 90.8% |
+| pyannote 3.1 | 55.16 | 49.08 |
+| + majority vote | 55.38 | 49.42 |
+| upper bound | 42.12 (-13.0) | 36.31 (-12.8) |
+
+Visual-only on validation (collar 0): threshold 0.35 / 0.40 / 0.45 / 0.50 /
+0.55 / 0.60 -> DER 72.52 / 70.83 / 70.58 / 70.42 / **70.30** / 70.79
+(reference 7.30 speakers per clip; 5.33 face clusters at 0.55).
+The two splits behave the same way: the vision potential (about -13 points)
+and the failure of frame-level relabelling are not specific to test.
 
 Audio finds most of the speech but confuses identities; vision finds little of
 the speech but separates identities well. Next step: use face clusters as
