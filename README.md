@@ -288,9 +288,50 @@ With collar 0.25 (3.1): 39.06 / 39.40 / 39.55 / 27.82.
   it: when pyannote merges two speakers, the track's majority label is itself
   the wrong speaker, and ~9% of tracks are impure (e.g. the listener's face).
   Visual information has to enter at the **cluster** level.
-- `lrasd/face_embed.py` + `lrasd/visual_diar.py` (FaceNet track embeddings,
-  AHC over speaking tracks) give a visual-only baseline, comparable to V-AHC in
-  Pan et al.
+
+### Visual-only baseline
+
+`lrasd/face_embed.py` embeds every face track with FaceNet (VGGFace2; up to 10
+crops per track, speaking frames first, L2-normalised mean).
+`lrasd/visual_diar.py` clusters the speaking tracks (at least 5 frames with
+LR-ASD score > 0) by face identity (AHC, average linkage, cosine distance);
+each face cluster is one speaker, active wherever one of its tracks speaks.
+This is the same kind of system as V-AHC (TalkNet + FaceNet) in Pan et al.
+
+| Threshold | DER (c=0) | FA | Miss | Conf. | Speakers / clip | DER (c=0.25) |
+|---|---|---|---|---|---|---|
+| 0.30 | 70.31 | 4.05 | 58.47 | 7.78 | 11.15 | 65.26 |
+| 0.40 | 67.75 | 4.05 | 58.48 | 5.21 | 8.69 | 62.50 |
+| 0.50 | 67.70 | 4.02 | 58.48 | 5.20 | 7.13 | 62.47 |
+| 0.60 | 68.33 | 3.99 | 58.50 | 5.83 | 5.85 | 63.14 |
+| 0.70 | 69.89 | 3.93 | 58.51 | 7.45 | 4.85 | 64.83 |
+
+Reference: 7.96 speakers per clip. The threshold was **not** selected on
+validation (no LR-ASD output for validation yet), so all thresholds are
+reported; the result is flat between 0.4 and 0.6.
+
+- Better than Pan et al.'s visual-only V-AHC (66.3 with collar 0.25).
+- Miss is very high (58.5%): only 43.5% of the speech has a visible speaking
+  face.
+- Confusion is very low (5.2% vs 22.3% for 3.1 audio). Relative to the speech
+  each modality labels, roughly 12.5% (visual) vs 26.5% (audio): faces separate
+  identities about twice as cleanly.
+- Face clusters get the speaker count closer to the reference (7.1 vs 8.0)
+  than pyannote (5-6), whose main error is swallowing minor speakers.
+
+### All baselines (test, collar 0)
+
+| System | Type | DER | FA | Miss | Conf. |
+|---|---|---|---|---|---|
+| pyannote 3.1 | audio | 49.08 | 10.77 | 16.05 | 22.26 |
+| community-1 | audio | 45.05 | 10.77 | 16.05 | 18.23 |
+| FaceNet + AHC (threshold 0.50) | visual | 67.70 | 4.02 | 58.48 | 5.20 |
+| 3.1 + LR-ASD majority vote | audio-visual | 49.42 | 10.77 | 16.04 | 22.61 |
+| *upper bound (reference in speaking-face frames)* | *analysis* | *36.31* | *8.80* | *14.14* | *13.37* |
+
+Audio finds most of the speech but confuses identities; vision finds little of
+the speech but separates identities well. Next step: use face clusters as
+identity and speaker-count anchors inside the audio clustering.
 
 ## Repository layout
 
